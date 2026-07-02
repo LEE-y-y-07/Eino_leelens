@@ -38,6 +38,20 @@ type LineRange struct {
 	Side  string
 }
 
+// 预编译的正则表达式，提为包级变量避免每次调用重复编译。
+var (
+	// repoNameRe 从仓库 URL 尾部提取 owner/repo 片段。
+	repoNameRe = regexp.MustCompile(`[:/]([^/:]+/[^/:]+)$`)
+	// httpsURLRe 校验 HTTPS 形式的仓库地址。
+	httpsURLRe = regexp.MustCompile(`^https?://[^\s]+\.git$|^https?://github\.com/[^\s]+$`)
+	// sshURLRe 校验 SSH 形式的仓库地址。
+	sshURLRe = regexp.MustCompile(`^git@[^\s]+:[^\s]+\.git$`)
+	// sshNormalizeRe 解析 SSH 地址中的 host/owner/repo 以便归一化。
+	sshNormalizeRe = regexp.MustCompile(`^git@([^:]+):([^/]+)/([^/]+?)(?:\.git)?/?$`)
+	// diffHunkRe 解析 git diff hunk 头部的行号区间。
+	diffHunkRe = regexp.MustCompile(`^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@`)
+)
+
 // Clone 克隆远端仓库到指定目录。
 func Clone(opts CloneOptions) error {
 	if opts.Timeout == 0 {
@@ -69,8 +83,7 @@ func ParseRepoName(url string) string {
 	url = strings.TrimSuffix(url, ".git")
 	url = strings.TrimSuffix(url, "/")
 
-	re := regexp.MustCompile(`[:/]([^/:]+/[^/:]+)$`)
-	matches := re.FindStringSubmatch(url)
+	matches := repoNameRe.FindStringSubmatch(url)
 	if len(matches) > 1 {
 		parts := strings.Split(matches[1], "/")
 		if len(parts) >= 2 {
@@ -89,10 +102,7 @@ func RemoveRepo(path string) error {
 
 // IsValidGitURL 校验仓库 URL 格式是否合法。
 func IsValidGitURL(url string) bool {
-	httpsPattern := regexp.MustCompile(`^https?://[^\s]+\.git$|^https?://github\.com/[^\s]+$`)
-	sshPattern := regexp.MustCompile(`^git@[^\s]+:[^\s]+\.git$`)
-
-	return httpsPattern.MatchString(url) || sshPattern.MatchString(url)
+	return httpsURLRe.MatchString(url) || sshURLRe.MatchString(url)
 }
 
 // NormalizeRepoURL 归一化仓库 URL 并返回去重键。
@@ -103,8 +113,7 @@ func NormalizeRepoURL(raw string) (string, string, error) {
 	}
 
 	if strings.HasPrefix(trimmed, "git@") {
-		re := regexp.MustCompile(`^git@([^:]+):([^/]+)/([^/]+?)(?:\.git)?/?$`)
-		matches := re.FindStringSubmatch(trimmed)
+		matches := sshNormalizeRe.FindStringSubmatch(trimmed)
 		if len(matches) != 4 {
 			return "", "", fmt.Errorf("invalid ssh url")
 		}
@@ -463,7 +472,6 @@ func getDiffLineRanges(repoPath string, rangeExpr string) (map[string][]LineRang
 
 	ranges := make(map[string][]LineRange)
 	var currentPath string
-	hunkRegex := regexp.MustCompile(`^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@`)
 
 	lines := strings.Split(output, "\n")
 	for _, line := range lines {
@@ -489,7 +497,7 @@ func getDiffLineRanges(repoPath string, rangeExpr string) (map[string][]LineRang
 			continue
 		}
 
-		matches := hunkRegex.FindStringSubmatch(line)
+		matches := diffHunkRe.FindStringSubmatch(line)
 		if len(matches) < 4 {
 			continue
 		}
