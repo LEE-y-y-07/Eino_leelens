@@ -29,11 +29,17 @@ func (t *SearchFilesTool) Info(ctx context.Context) (*schema.ToolInfo, error) {
 	klog.V(6).Infof("[SearchFilesTool] 获取工具信息")
 	return &schema.ToolInfo{
 		Name: "search_files",
-		Desc: "Search for files matching a pattern",
+		Desc: "Search for files by NAME using a glob pattern (e.g. *.go, config.*, one '**' for recursive). " +
+			"Skips .git/node_modules and .gitignore'd paths. Results capped at 100. " +
+			"To search file CONTENTS, use search_content instead.",
 		ParamsOneOf: schema.NewParamsOneOfByParams(map[string]*schema.ParameterInfo{
 			"pattern": {
 				Type: schema.String,
-				Desc: "Glob pattern to match files",
+				Desc: "Glob pattern to match file names (supports a single '**' for recursive match)",
+			},
+			"path": {
+				Type: schema.String,
+				Desc: "Optional sub-directory to search in (relative to repo root, defaults to whole repo)",
 			},
 		}),
 	}, nil
@@ -45,6 +51,7 @@ func (t *SearchFilesTool) Info(ctx context.Context) (*schema.ToolInfo, error) {
 func (t *SearchFilesTool) InvokableRun(ctx context.Context, arguments string, opts ...tool.Option) (string, error) {
 	var args struct {
 		Pattern string `json:"pattern"`
+		Path    string `json:"path"`
 	}
 
 	if err := json.Unmarshal([]byte(arguments), &args); err != nil {
@@ -52,10 +59,11 @@ func (t *SearchFilesTool) InvokableRun(ctx context.Context, arguments string, op
 		return "", fmt.Errorf("invalid arguments: %w", err)
 	}
 
-	klog.V(6).Infof("[SearchFilesTool] 搜索文件: pattern=%s", args.Pattern)
+	klog.V(6).Infof("[SearchFilesTool] 搜索文件: pattern=%s, path=%s", args.Pattern, args.Path)
 
 	searchArgs, _ := json.Marshal(SearchFilesArgs{
 		Pattern: args.Pattern,
+		Path:    args.Path,
 	})
 
 	result, err := SearchFiles(searchArgs, t.basePath)

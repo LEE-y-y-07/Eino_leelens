@@ -21,7 +21,7 @@ func TestGlobSearchWithoutDoubleStar(t *testing.T) {
 	os.WriteFile(filepath.Join(tmpDir, "file2.txt"), []byte("test"), 0644)
 	os.WriteFile(filepath.Join(tmpDir, "file3.log"), []byte("test"), 0644)
 
-	results, err := globSearch(tmpDir, "*.txt")
+	results, err := globSearch(tmpDir, tmpDir, "*.txt")
 	if err != nil {
 		t.Fatalf("globSearch failed: %v", err)
 	}
@@ -44,7 +44,7 @@ func TestGlobSearchWithDoubleStar(t *testing.T) {
 	os.WriteFile(filepath.Join(tmpDir, "subdir", "file2.log"), []byte("test"), 0644)
 	os.WriteFile(filepath.Join(tmpDir, "file3.txt"), []byte("test"), 0644)
 
-	results, err := globSearch(tmpDir, "**/*.txt")
+	results, err := globSearch(tmpDir, tmpDir, "**/*.txt")
 	if err != nil {
 		t.Fatalf("globSearch failed: %v", err)
 	}

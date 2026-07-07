@@ -59,6 +59,7 @@ tools:
   - list_dir
   - read_file
   - search_files
+  - search_content # 内容检索工具：按正则搜索文件内容(grep)
   - git_log
   - git_show
   - read_doc

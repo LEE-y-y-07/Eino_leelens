@@ -69,3 +69,43 @@ func TestReadFileLineCount(t *testing.T) {
 		})
 	}
 }
+
+// TestReadFile_OffsetPaging 验证 offset 分页可读取文件尾部（此前 wrapper 未透传 offset 时不可达）。
+func TestReadFile_OffsetPaging(t *testing.T) {
+	tempDir := t.TempDir()
+	var lines []string
+	for i := 1; i <= 200; i++ {
+		lines = append(lines, fmt.Sprintf("content-%d", i))
+	}
+	testFile := filepath.Join(tempDir, "lines.txt")
+	os.WriteFile(testFile, []byte(strings.Join(lines, "\n")), 0644)
+
+	args, _ := json.Marshal(ReadFileArgs{Path: "lines.txt", Offset: 150, Limit: 100})
+	result, err := ReadFile(args, tempDir)
+	if err != nil {
+		t.Fatalf("ReadFile() unexpected error: %v", err)
+	}
+	if !strings.HasPrefix(result, "150: content-150") {
+		t.Errorf("expected first line at offset 150, got: %q", strings.SplitN(result, "\n", 2)[0])
+	}
+	if !strings.Contains(result, "200: content-200") {
+		t.Errorf("expected tail (line 200) to be reachable via offset, got:\n%s", result)
+	}
+}
+
+// TestReadFile_LongLine 验证超长单行（>64KB 默认扫描上限）不再报错。
+func TestReadFile_LongLine(t *testing.T) {
+	tempDir := t.TempDir()
+	long := strings.Repeat("a", 100*1024) // 100KB 单行，超过 bufio.Scanner 默认 64KB
+	testFile := filepath.Join(tempDir, "long.txt")
+	os.WriteFile(testFile, []byte(long+"\n"), 0644)
+
+	args, _ := json.Marshal(ReadFileArgs{Path: "long.txt", Limit: 10})
+	result, err := ReadFile(args, tempDir)
+	if err != nil {
+		t.Fatalf("ReadFile() should handle long lines, got error: %v", err)
+	}
+	if !strings.HasPrefix(result, "1: aaaa") {
+		t.Errorf("expected long line content, got prefix: %q", result[:min(20, len(result))])
+	}
+}

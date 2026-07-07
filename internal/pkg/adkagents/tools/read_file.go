@@ -29,15 +29,21 @@ func (t *ReadFileTool) Info(ctx context.Context) (*schema.ToolInfo, error) {
 	klog.V(6).Infof("[ReadFileTool] 获取工具信息")
 	return &schema.ToolInfo{
 		Name: "read_file",
-		Desc: "Read content of a file",
+		Desc: "Read the content of a file as numbered lines. Reads up to `limit` lines (default 100, max 500) " +
+			"starting at line `offset` (1-based, default 1). For files longer than the limit, call again with a " +
+			"larger `offset` to page through the rest. Files larger than 1MB are rejected.",
 		ParamsOneOf: schema.NewParamsOneOfByParams(map[string]*schema.ParameterInfo{
 			"path": {
 				Type: schema.String,
 				Desc: "File path to read",
 			},
+			"offset": {
+				Type: schema.Integer,
+				Desc: "1-based line number to start reading from (optional, default 1). Use to page through large files.",
+			},
 			"limit": {
 				Type: schema.Integer,
-				Desc: "Maximum lines to read (optional, default 100)",
+				Desc: "Maximum lines to read (optional, default 100, max 500)",
 			},
 		}),
 	}, nil
@@ -48,8 +54,9 @@ func (t *ReadFileTool) Info(ctx context.Context) (*schema.ToolInfo, error) {
 // 注意: 工具调用的输入输出日志由 EinoCallbacks 处理，此处仅记录业务相关日志
 func (t *ReadFileTool) InvokableRun(ctx context.Context, arguments string, opts ...tool.Option) (string, error) {
 	var args struct {
-		Path  string `json:"path"`
-		Limit int    `json:"limit"`
+		Path   string `json:"path"`
+		Offset int    `json:"offset"`
+		Limit  int    `json:"limit"`
 	}
 
 	if err := json.Unmarshal([]byte(arguments), &args); err != nil {
@@ -61,11 +68,12 @@ func (t *ReadFileTool) InvokableRun(ctx context.Context, arguments string, opts 
 		args.Limit = 100 // 默认读取 100 行
 	}
 
-	klog.V(6).Infof("[ReadFileTool] 读取文件: path=%s, limit=%d", args.Path, args.Limit)
+	klog.V(6).Infof("[ReadFileTool] 读取文件: path=%s, offset=%d, limit=%d", args.Path, args.Offset, args.Limit)
 
 	readArgs, _ := json.Marshal(ReadFileArgs{
-		Path:  args.Path,
-		Limit: args.Limit,
+		Path:   args.Path,
+		Offset: args.Offset,
+		Limit:  args.Limit,
 	})
 
 	result, err := ReadFile(readArgs, t.basePath)

@@ -24,6 +24,8 @@ func (p *ToolProvider) GetTool(name string) (tool.BaseTool, error) {
 		return tools.NewReadFileTool(p.BasePath), nil
 	case "search_files":
 		return tools.NewSearchFilesTool(p.BasePath), nil
+	case "search_content":
+		return tools.NewSearchContentTool(p.BasePath), nil
 	case "list_skills":
 		return tools.NewListSkillsTool(p.SkillDir), nil
 	case "run_terminal_command":
@@ -40,5 +42,5 @@ func (p *ToolProvider) GetTool(name string) (tool.BaseTool, error) {
 
 // ListTools 列出所有可用工具名称
 func (p *ToolProvider) ListTools() []string {
-	return []string{"list_dir", "read_file", "search_files", "list_skills", "run_terminal_command", "read_doc"}
+	return []string{"list_dir", "read_file", "search_files", "search_content", "list_skills", "run_terminal_command", "read_doc"}
 }
