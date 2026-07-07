@@ -70,6 +70,9 @@ func ReadFile(args json.RawMessage, basePath string) (string, error) {
 	defer file.Close()
 
 	scanner := bufio.NewScanner(file)
+	// 提升单行缓冲上限至文件大小上限，避免默认 64KB 限制导致
+	// 压缩文件 / 单行大文件扫描时报 "token too long"（文件已限制 <=1MB）。
+	scanner.Buffer(make([]byte, 0, 64*1024), maxFileSize)
 	var lines []string
 	currentLine := 0
 
@@ -79,7 +82,9 @@ func ReadFile(args json.RawMessage, basePath string) (string, error) {
 			continue
 		}
 		if currentLine >= offset+limit {
-			lines = append(lines, fmt.Sprintf("%d: ... (%d more lines)", currentLine, int(info.Size())/100))
+			// 已达本次读取上限：给出可操作的分页提示，而不是无意义的字节估算
+			lines = append(lines, fmt.Sprintf("... (truncated at line %d; call again with offset=%d to continue)",
+				currentLine, offset+limit))
 			break
 		}
 		lines = append(lines, fmt.Sprintf("%d: %s", currentLine, scanner.Text()))

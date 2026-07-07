@@ -74,6 +74,7 @@ tools:
    - list_dir
    - read_file
    - search_files
+   - search_content # 内容检索工具：按正则搜索文件内容(grep)
    - list_skills
    - run_terminal_command
 maxIterations: 50

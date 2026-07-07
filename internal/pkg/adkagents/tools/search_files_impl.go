@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -37,15 +38,17 @@ func SearchFiles(args json.RawMessage, basePath string) (string, error) {
 	}
 
 	klog.V(6).Infof("最终执行搜索路径为:[%s]", fullPath)
-	files, err := globSearch(fullPath, params.Pattern)
+	files, err := globSearch(basePath, fullPath, params.Pattern)
 	if err != nil {
 		return "", fmt.Errorf("search failed: %w", err)
 	}
 
 	const maxResults = 100
 	if len(files) > maxResults {
+		// 先计算溢出数再截断，避免恒显示 "0 more results" 的缺陷
+		overflow := len(files) - maxResults
 		files = files[:maxResults]
-		files = append(files, fmt.Sprintf("... (%d more results truncated)", len(files)-maxResults))
+		files = append(files, fmt.Sprintf("... (%d more results truncated)", overflow))
 	}
 
 	if len(files) == 0 {
@@ -60,8 +63,23 @@ func SearchFiles(args json.RawMessage, basePath string) (string, error) {
 	return strings.Join(lines, "\n"), nil
 }
 
-func globSearch(root, pattern string) ([]string, error) {
+// globSearch 在 root 下按 glob 模式搜索文件。
+// basePath 为仓库根，用于结合 .gitignore / 默认忽略目录规则过滤结果，
+// 与 list_dir 保持一致，避免结果混入 .git、node_modules 等无关内容。
+func globSearch(basePath, root, pattern string) ([]string, error) {
 	var results []string
+
+	ignoredNames := defaultIgnoredNames()
+	ignorePatterns := loadIgnorePatterns(basePath)
+
+	// ignored 判断某绝对路径是否命中忽略规则
+	ignored := func(absPath string, isDir bool) bool {
+		relToRoot, err := filepath.Rel(basePath, absPath)
+		if err != nil {
+			relToRoot = filepath.Base(absPath)
+		}
+		return shouldIgnorePath(relToRoot, filepath.Base(absPath), isDir, false, ignoredNames, ignorePatterns)
+	}
 
 	if !strings.Contains(pattern, "**") {
 		matches, err := filepath.Glob(filepath.Join(root, pattern))
@@ -69,6 +87,11 @@ func globSearch(root, pattern string) ([]string, error) {
 			return nil, err
 		}
 		for _, m := range matches {
+			info, statErr := os.Stat(m)
+			isDir := statErr == nil && info.IsDir()
+			if ignored(m, isDir) {
+				continue
+			}
 			rel, _ := filepath.Rel(root, m)
 			results = append(results, filepath.ToSlash(rel))
 		}
@@ -89,6 +112,14 @@ func globSearch(root, pattern string) ([]string, error) {
 		}
 
 		if d.IsDir() {
+			// 命中忽略规则的目录整棵跳过（含 .git、node_modules 等）
+			if path != root && ignored(path, true) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+
+		if ignored(path, false) {
 			return nil
 		}
 
