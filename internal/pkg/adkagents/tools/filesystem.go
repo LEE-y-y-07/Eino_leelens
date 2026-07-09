@@ -35,6 +35,10 @@ type ignorePattern struct {
 	regex    *regexp.Regexp
 }
 
+// maxListDirEntries 递归列目录时返回给模型的最大条目数，
+// 防止在超大仓库上 recursive=true 一次性返回成千上万条灌爆上下文。
+const maxListDirEntries = 2000
+
 func ListDir(args json.RawMessage, basePath string) (string, error) {
 	var params ListDirArgs
 	if err := json.Unmarshal(args, &params); err != nil {
@@ -66,6 +70,7 @@ func ListDir(args json.RawMessage, basePath string) (string, error) {
 	}
 
 	var entries []ListDirEntry
+	truncated := false
 
 	ignoredNames := map[string]bool{
 		".git":         true,
@@ -123,6 +128,11 @@ func ListDir(args json.RawMessage, basePath string) (string, error) {
 			}
 
 			entries = append(entries, entry)
+			// 达到条目上限则停止遍历，避免超大仓库灌爆上下文
+			if len(entries) >= maxListDirEntries {
+				truncated = true
+				return filepath.SkipAll
+			}
 			return nil
 		})
 	} else {
@@ -177,6 +187,9 @@ func ListDir(args json.RawMessage, basePath string) (string, error) {
 		}
 		lines = append(lines, fmt.Sprintf("[%s] %-50s %10d %s",
 			typeStr, e.Name, e.Size, e.Modified.Format("2006-01-02 15:04")))
+	}
+	if truncated {
+		lines = append(lines, fmt.Sprintf("... [目录条目过多，已截断至 %d 条；请用 dir 参数进入子目录或用 search_files/search_content 缩小范围]", maxListDirEntries))
 	}
 
 	return strings.Join(lines, "\n"), nil
