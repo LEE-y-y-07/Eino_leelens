@@ -40,6 +40,10 @@ func (t *ReadDocTool) Info(ctx context.Context) (*schema.ToolInfo, error) {
 	}, nil
 }
 
+// maxDocContentRunes read_doc 返回给模型的文档内容字符上限（安全上限，正常文档极少触及），
+// 防止超大文档一次性灌爆模型上下文窗口。
+const maxDocContentRunes = 100000
+
 // InvokableRun 执行工具调用
 // 读取指定文档ID的全文内容
 func (t *ReadDocTool) InvokableRun(ctx context.Context, arguments string, opts ...tool.Option) (string, error) {
@@ -72,5 +76,10 @@ func (t *ReadDocTool) InvokableRun(ctx context.Context, arguments string, opts .
 		return fmt.Sprintf("Error: %v", err), nil
 	}
 
-	return doc.Content, nil
+	content := doc.Content
+	if r := []rune(content); len(r) > maxDocContentRunes {
+		content = string(r[:maxDocContentRunes]) +
+			fmt.Sprintf("\n\n... [文档过长，已截断，省略 %d 个字符]", len(r)-maxDocContentRunes)
+	}
+	return content, nil
 }

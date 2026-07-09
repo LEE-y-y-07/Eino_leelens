@@ -13,6 +13,49 @@ import (
 	"github.com/cloudwego/eino/schema"
 )
 
+// maxCmdStreamRunes 单个输出流(stdout/stderr)返回给模型的最大字符数，
+// 防止一次 cat 大文件 / 啰嗦构建把模型上下文窗口灌爆。
+const maxCmdStreamRunes = 15000
+
+// deniedCommandPatterns 明确危险/破坏性命令模式（小写子串匹配）。
+// 本工具主要服务于只读代码分析，禁止明显的破坏性、提权与“下载即执行”操作。
+var deniedCommandPatterns = []string{
+	"rm -rf", "rm -fr", "rm -r /", "rm --recursive",
+	"mkfs", "dd if=", ":(){", // 格式化 / 裸写设备 / fork 炸弹
+	"shutdown", "reboot", "poweroff", "halt ",
+	"chmod -r 777", "chown -r ",
+	"sudo ",
+	"> /dev/", "of=/dev/",
+}
+
+// isDeniedCommand 判断命令是否命中危险模式；命中返回具体原因。
+func isDeniedCommand(command string) (bool, string) {
+	lc := strings.ToLower(command)
+	for _, p := range deniedCommandPatterns {
+		if strings.Contains(lc, p) {
+			return true, p
+		}
+	}
+	// 下载即执行：curl/wget 结果管道到 shell 执行
+	if strings.Contains(lc, "curl") || strings.Contains(lc, "wget") {
+		if strings.Contains(lc, "|sh") || strings.Contains(lc, "| sh") ||
+			strings.Contains(lc, "|bash") || strings.Contains(lc, "| bash") {
+			return true, "download-and-execute pipeline"
+		}
+	}
+	return false, ""
+}
+
+// truncateRunes 按字符数上限截断字符串，超出时追加省略标记。
+// 按 rune 边界截断，避免切断多字节（如中文）字符。
+func truncateRunes(s string, max int) string {
+	r := []rune(s)
+	if len(r) <= max {
+		return s
+	}
+	return string(r[:max]) + fmt.Sprintf("\n... [输出已截断，省略 %d 个字符]", len(r)-max)
+}
+
 // RunTerminalCommandTool allows agents to execute terminal commands.
 type RunTerminalCommandTool struct {
 	// WorkingDir is the default working directory for commands
@@ -53,7 +96,8 @@ Use this tool to:
 - Run scripts (python3 <script>,uv run <script>)
 - Check file contents with cat, ls, etc.
 
-Returns stdout and stderr from the command execution.`,
+Returns stdout and stderr from the command execution.
+Note: destructive/privileged commands (rm -rf, mkfs, dd, shutdown, sudo, curl|sh, ...) are blocked, and very large output is truncated.`,
 		ParamsOneOf: schema.NewParamsOneOfByParams(map[string]*schema.ParameterInfo{
 			"command": {
 				Type:     schema.String,
@@ -77,7 +121,12 @@ func (t *RunTerminalCommandTool) InvokableRun(ctx context.Context, argumentsInJS
 	}
 
 	if args.Command == "" {
-		return "", fmt.Errorf("command is required")
+		return "Error: command is required", nil
+	}
+
+	// 安全校验：拒绝明显危险/破坏性命令（返回字符串让模型可感知并改用其他方式，而非中断节点）
+	if denied, reason := isDeniedCommand(args.Command); denied {
+		return fmt.Sprintf("Error: 命令被安全策略拒绝（命中危险模式 %q）: %s", reason, args.Command), nil
 	}
 
 	// Check allowed commands if configured
@@ -90,7 +139,7 @@ func (t *RunTerminalCommandTool) InvokableRun(ctx context.Context, argumentsInJS
 			}
 		}
 		if !allowed {
-			return "", fmt.Errorf("command not allowed: %s", args.Command)
+			return fmt.Sprintf("Error: command not allowed: %s", args.Command), nil
 		}
 	}
 
@@ -102,12 +151,12 @@ func (t *RunTerminalCommandTool) InvokableRun(ctx context.Context, argumentsInJS
 
 	// Security validation: ensure working directory is within base path
 	if err := ValidateWorkingDir(t.basePath, workingDir); err != nil {
-		return "", fmt.Errorf("security violation: %w", err)
+		return fmt.Sprintf("Error: security violation: %v", err), nil
 	}
 
 	// Security validation: check for path traversal in command
 	if ContainsPathTraversal(args.Command) {
-		return "", fmt.Errorf("security violation: command contains path traversal sequences")
+		return "Error: security violation: command contains path traversal sequences", nil
 	}
 
 	// Create command with timeout context
@@ -125,18 +174,18 @@ func (t *RunTerminalCommandTool) InvokableRun(ctx context.Context, argumentsInJS
 
 	err := cmd.Run()
 
-	// Build result
+	// Build result（对每个输出流做字符数上限截断，防止灌爆模型上下文）
 	var result strings.Builder
 	if stdout.Len() > 0 {
 		result.WriteString("STDOUT:\n")
-		result.WriteString(stdout.String())
+		result.WriteString(truncateRunes(stdout.String(), maxCmdStreamRunes))
 	}
 	if stderr.Len() > 0 {
 		if result.Len() > 0 {
 			result.WriteString("\n")
 		}
 		result.WriteString("STDERR:\n")
-		result.WriteString(stderr.String())
+		result.WriteString(truncateRunes(stderr.String(), maxCmdStreamRunes))
 	}
 
 	if err != nil {
