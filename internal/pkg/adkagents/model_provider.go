@@ -3,6 +3,7 @@ package adkagents
 import (
 	"context"
 	"net/http"
+	"sort"
 	"time"
 
 	"github.com/cloudwego/eino-ext/components/model/claude"
@@ -114,6 +115,16 @@ func (p *EnhancedModelProviderImpl) GetModelPool(ctx context.Context, names []st
 		klog.Errorf("EnhancedModelProvider.GetModelPool: failed to get API Keys: %v", err)
 		return nil, err
 	}
+
+	// 显式按优先级排序（priority 升序、id 升序 —— 数字越小优先级越高，与 GetHighestPriority 一致）。
+	// ProxyChatModel 始终取 availableModels[0]，此排序保证选到最高优先级模型，
+	// 不再依赖底层仓储的返回顺序（修复"注释称按优先级排序但实际未排序"的问题）。
+	sort.SliceStable(apiKeys, func(i, j int) bool {
+		if apiKeys[i].Priority != apiKeys[j].Priority {
+			return apiKeys[i].Priority < apiKeys[j].Priority
+		}
+		return apiKeys[i].ID < apiKeys[j].ID
+	})
 
 	// 过滤可用的配置并创建模型
 	models := make([]*ModelWithMetadata, 0, len(apiKeys))
