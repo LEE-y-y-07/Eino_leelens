@@ -2,7 +2,9 @@ package adkagents
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"math/rand"
 	"strings"
 	"time"
 
@@ -77,6 +79,13 @@ func (p *ProxyChatModel) executeWithRetry(
 	klog.Infof("=== 模型自动切换开始 ===")
 
 	for attempt := 0; attempt < maxAttempts; attempt++ {
+		// 每次尝试前检查上下文是否已取消/超时，避免无谓重试
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		default:
+		}
+
 		// 1. 获取可用的模型池
 		models, err := p.provider.GetModelPool(ctx, p.modelNames)
 		if err != nil {
@@ -195,9 +204,9 @@ func (p *ProxyChatModel) executeWithRetry(
 
 		// 6. 标记失败模型为不可用（如果是 rate limit 错误）
 		if p.rateLimiter.IsRateLimitError(err) {
-			if markErr := p.provider.MarkModelUnavailable(ctx, model.APIKeyName, time.Now().Add(2*time.Minute)); markErr != nil {
-				klog.Warningf("ProxyChatModel: failed to mark model %s unavailable: %v", model.APIKeyName, markErr)
-			}
+			// 使用服务器返回的 reset 时间标记不可用（解析不到时回退 2 分钟），
+			// 而非固定 2 分钟——接入此前未被调用的 ParseResetTime/HandleRateLimit。
+			_ = p.rateLimiter.HandleRateLimit(ctx, model.APIKeyName, err, 2*time.Minute)
 			klog.Infof(">>> 模型 [%s] 已标记为不可用（Rate Limit）", model.APIKeyName)
 		}
 
@@ -208,9 +217,15 @@ func (p *ProxyChatModel) executeWithRetry(
 			}
 		}
 
-		// 8. 继续下一次尝试
+		// 8. 退避后再尝试下一个模型（指数退避 + 抖动，并响应上下文取消）
 		if attempt+1 < maxAttempts {
-			klog.Infof("--- 准备尝试下一个模型 ---")
+			delay := backoffWithJitter(attempt)
+			klog.Infof("--- 等待 %v 后尝试下一个模型 ---", delay)
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(delay):
+			}
 		}
 	}
 
@@ -225,6 +240,11 @@ func (p *ProxyChatModel) isRetryableError(err error) bool {
 		return false
 	}
 
+	// 上下文取消/超时不可重试（避免在调用方已放弃后仍空转切换模型）
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+
 	// Rate Limit 错误是可重试的
 	if p.rateLimiter.IsRateLimitError(err) {
 		return true
@@ -232,7 +252,7 @@ func (p *ProxyChatModel) isRetryableError(err error) bool {
 
 	errStr := strings.ToLower(err.Error())
 
-	// 网络相关错误
+	// 网络相关错误 + 5xx 服务端错误
 	networkErrors := []string{
 		"connection refused",
 		"connection reset",
@@ -243,6 +263,15 @@ func (p *ProxyChatModel) isRetryableError(err error) bool {
 		"tcp",
 		"tls",
 		"ssl",
+		// 5xx 服务端错误：临时性，可切换模型/重试
+		"bad gateway",
+		"service unavailable",
+		"gateway timeout",
+		"internal server error",
+		"server_error",
+		"502",
+		"503",
+		"504",
 	}
 
 	for _, keyword := range networkErrors {
@@ -252,6 +281,18 @@ func (p *ProxyChatModel) isRetryableError(err error) bool {
 	}
 
 	return false
+}
+
+// backoffWithJitter 计算第 attempt 次失败后的退避时长：指数增长 + 随机抖动，上限 8s。
+// 指数退避避免失败后立刻连环重打；抖动避免并发请求在同一时刻齐发（惊群效应）。
+func backoffWithJitter(attempt int) time.Duration {
+	base := 500 * time.Millisecond
+	d := base << attempt // 500ms, 1s, 2s, 4s, ...
+	if d > 8*time.Second {
+		d = 8 * time.Second
+	}
+	// 追加 [0, d/2) 的随机抖动
+	return d + time.Duration(rand.Int63n(int64(d/2)+1))
 }
 
 // recordUsage 记录用量
