@@ -33,6 +33,8 @@ func NewProxyChatModel(provider *EnhancedModelProviderImpl, modelNames []string)
 
 // Generate 实现 model.ChatModel 接口
 func (p *ProxyChatModel) Generate(ctx context.Context, input []*schema.Message, opts ...einoModel.Option) (*schema.Message, error) {
+	// 超出 token 预算时压缩历史，防止长任务撑爆上下文窗口 / 成本失控
+	input = compactMessages(input)
 	result, err := p.executeWithRetry(ctx, input, opts, func(model *ModelWithMetadata) (any, error) {
 		return model.ChatModel.Generate(ctx, input, opts...)
 	})
@@ -49,6 +51,8 @@ func (p *ProxyChatModel) Generate(ctx context.Context, input []*schema.Message, 
 
 // Stream 实现 model.ChatModel 接口
 func (p *ProxyChatModel) Stream(ctx context.Context, input []*schema.Message, opts ...einoModel.Option) (*schema.StreamReader[*schema.Message], error) {
+	// 超出 token 预算时压缩历史，防止长任务撑爆上下文窗口 / 成本失控
+	input = compactMessages(input)
 	result, err := p.executeWithRetry(ctx, input, opts, func(model *ModelWithMetadata) (any, error) {
 		return model.ChatModel.Stream(ctx, input, opts...)
 	})
