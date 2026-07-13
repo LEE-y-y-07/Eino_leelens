@@ -282,7 +282,8 @@ func (m *Manager) createADKAgent(def *AgentDefinition) (adk.Agent, error) {
 	for _, toolName := range def.Tools {
 		t, tErr := toolProvider.GetTool(toolName)
 		if tErr != nil {
-			klog.V(6).Infof("[Manager] Warning: tool '%s' not found, skipping: %v", toolName, err)
+			// 修复：此处应记录工具加载错误 tErr，原代码误用了外层的 err（此处通常为 nil，导致诊断信息丢失）
+			klog.V(6).Infof("[Manager] Warning: tool '%s' not found, skipping: %v", toolName, tErr)
 			continue
 		}
 		tools = append(tools, t)
@@ -332,9 +333,8 @@ func (m *Manager) createADKAgent(def *AgentDefinition) (adk.Agent, error) {
 	if def.Exit.Type != "" {
 		config.Exit = adk.ExitTool{}
 	}
-	if def.MaxIterations > 0 {
-		config.Instruction = config.Instruction + fmt.Sprintf("\n 最大交互次数 %d", def.MaxIterations)
-	}
+	// 说明：最大迭代次数由上面的 config.MaxIterations 交给运行时强制执行，
+	// 不再把 "最大交互次数 N" 这类内部计数器拼接进 system prompt（避免向模型泄漏内部实现细节）。
 
 	// 创建 Agent
 	agent, err := adk.NewChatModelAgent(ctx, config)
